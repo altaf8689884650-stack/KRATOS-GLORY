@@ -136,10 +136,8 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(-
 .dialog h3{display:flex;align-items:center;gap:9px;margin:0 0 14px;font:800 17px var(--head)}
 .field{display:grid;gap:7px;margin:12px 0}
 .field label{font-size:12px;color:var(--dim);font-weight:600}
-.field input,.field select,.field textarea{width:100%;padding:0 14px;border-radius:12px;background:var(--bg);border:1px solid var(--line2);color:var(--text);outline:none;font-size:14px}
-.field input,.field select{height:46px}
-.field textarea{padding:10px 14px;font-family:var(--mono);font-size:12px;resize:vertical}
-.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(255,138,61,.16)}
+.field input{width:100%;height:46px;padding:0 14px;border-radius:12px;background:var(--bg);border:1px solid var(--line2);color:var(--text);outline:none;font-size:16px}
+.field input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(255,138,61,.16)}
 .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .toasts{position:fixed;top:72px;right:14px;left:14px;z-index:90;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
 .toast{pointer-events:auto;padding:12px 16px;border-radius:12px;background:var(--s3);border:1px solid var(--line2);border-left:4px solid var(--cyan);font-size:13px;font-weight:600;box-shadow:0 14px 34px rgba(0,0,0,.45);animation:in .25s}
@@ -241,7 +239,6 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(-
   </main>
 </div>
 
-<!-- Single Add Account Modal -->
 <div class="overlay" id="overlay">
   <form class="dialog" id="account-form">
     <h3><i class="fa-solid fa-user-plus" style="color:var(--gold)"></i>Add Bot Account</h3>
@@ -251,51 +248,6 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(-
   </form>
 </div>
 
-<!-- Import JSON Accounts Modal -->
-<div class="overlay" id="import-overlay">
-  <div class="dialog" style="width:min(560px,100%)">
-    <h3><i class="fa-solid fa-file-import" style="color:var(--cyan)"></i>Import Accounts (.json)</h3>
-    <p style="font-size:12px;color:var(--dim);margin:0 0 10px 0;line-height:1.5">
-      Format: <code style="color:var(--fire2)">[{"uid":"123","password":"abc","region":"BD"}, ...]</code><br>
-      Ya .json file select karo.
-    </p>
-    <div class="field">
-      <label for="import-file">JSON File</label>
-      <input id="import-file" type="file" accept=".json,application/json"
-             style="height:auto;padding:10px 14px;font-size:13px">
-    </div>
-    <div class="field">
-      <label for="import-text">Ya JSON paste karo</label>
-      <textarea id="import-text" placeholder='[{"uid":"123","password":"abc"}]'
-        style="height:140px"></textarea>
-    </div>
-    <div class="field">
-      <label for="import-region">Region</label>
-      <select id="import-region">
-        <option value="BD">BD (Bangladesh)</option>
-        <option value="IND">IND (India)</option>
-        <option value="ID">ID (Indonesia)</option>
-        <option value="SG">SG (Singapore)</option>
-        <option value="BR">BR (Brazil)</option>
-        <option value="US">US</option>
-        <option value="NA">NA</option>
-        <option value="SAC">SAC</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="import-clan">Clan / Guild ID (optional)</label>
-      <input id="import-clan" placeholder="3101807266" autocomplete="off">
-    </div>
-    <div class="dialog-actions">
-      <button class="btn" type="button" id="import-cancel">Cancel</button>
-      <button class="btn primary" type="button" id="import-submit">
-        <i class="fa-solid fa-rocket"></i>Import &amp; Launch
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Confirm Remove -->
 <div class="overlay" id="confirm-overlay">
   <div class="dialog">
     <h3><i class="fa-solid fa-trash-can" style="color:var(--red)"></i>Remove Account</h3>
@@ -668,19 +620,7 @@ $("refresh").onclick = async () => {
 };
 $("pause-all").onclick = async () => { try{ await request("/api/account/pause_all", {method:"POST"}); toast("Pause state updated"); load(); }catch(e){ toast(e.message,"error"); } };
 $("clear-logs").onclick = async () => { try{ await request("/api/logs/clear", {method:"POST"}); toast("Activity log cleared"); load(); }catch(e){ toast(e.message,"error"); } };
-
-// ---- Add account: choice between single and import ----
-$("add-account").onclick = () => {
-  const choice = confirm(
-    "Account add karna hai?\n\nOK = Single account (UID + Password)\nCancel = Import .json file"
-  );
-  if (choice) {
-    $("overlay").classList.add("show");
-  } else {
-    $("import-overlay").classList.add("show");
-  }
-};
-
+$("add-account").onclick = () => $("overlay").classList.add("show");
 $("cancel").onclick = () => $("overlay").classList.remove("show");
 $("overlay").onclick = e => { if(e.target.id === "overlay") $("overlay").classList.remove("show"); };
 $("account-form").onsubmit = async e => {
@@ -692,67 +632,6 @@ $("account-form").onsubmit = async e => {
     toast("Account submitted");
     setTimeout(load, 500);
   }catch(err){ toast(err.message, "error"); }
-};
-
-// ---- Import modal logic ----
-$("import-file").addEventListener("change", e => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const r = new FileReader();
-  r.onload = () => { $("import-text").value = r.result; };
-  r.readAsText(f);
-});
-
-$("import-cancel").onclick = () => $("import-overlay").classList.remove("show");
-$("import-overlay").onclick = e => {
-  if (e.target.id === "import-overlay") $("import-overlay").classList.remove("show");
-};
-
-$("import-submit").onclick = async () => {
-  const raw = $("import-text").value.trim();
-  if (!raw) { toast("JSON paste karo ya file select karo", "error"); return; }
-
-  let accounts;
-  try {
-    accounts = JSON.parse(raw);
-    if (!Array.isArray(accounts)) accounts = [accounts];
-  } catch (err) {
-    toast("Invalid JSON: " + err.message, "error");
-    return;
-  }
-
-  const region = $("import-region").value || "BD";
-  const clanId = $("import-clan").value.trim() || "3101807266";
-
-  try {
-    const btn = $("import-submit");
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Importing…';
-
-    const res = await request("/api/import_accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accounts, region, clan_id: clanId })
-    });
-
-    if (res.ok) {
-      const cnt = res.count || accounts.length;
-      const sq  = res.squads || Math.ceil(cnt / 4);
-      toast(`Imported ${cnt} accounts in ${sq} squads!`);
-      $("import-overlay").classList.remove("show");
-      $("import-text").value = "";
-      $("import-file").value = "";
-      setTimeout(load, 800);
-    } else {
-      toast(res.error || "Import failed", "error");
-    }
-  } catch (err) {
-    toast("Import failed: " + err.message, "error");
-  } finally {
-    const btn = $("import-submit");
-    btn.disabled = false;
-    btn.innerHTML = '<i class="fa-solid fa-rocket"></i>Import & Launch';
-  }
 };
 
 load();
