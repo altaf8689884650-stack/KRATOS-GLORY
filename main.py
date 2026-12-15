@@ -93,7 +93,7 @@ os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(ASSETS_DIR, exist_ok=True)
 
 TOKEN_CACHE_TTL = 21600
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "KRATOS")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "SPIDER172011")
 
 # Battle Royale Configuration (Strictly BR Mode)
 BR_MODE_ID = 1
@@ -101,7 +101,7 @@ BR_MAP_ID = 1
 
 TEAM_MODE = True
 TEAM_SIZE = 4
-TEAM_BOTS = 0
+TEAM_BOTS = 4
 START_MATCH_INTERVAL = 0.15
 NEW_MATCH_DELAY = 0.05
 MAX_MATCH_DURATION = 1500
@@ -867,182 +867,7 @@ def decode_protobuf_2(data: bytes) -> dict:
     except Exception:
         return {}
 
-# ==================== IMPORT ACCOUNTS FROM JSON (AUTO-SQUAD SPLIT) ====================
-async def import_accounts_from_json(accounts_data: list, region: str, clan_id: str,
-                                     group_id: Optional[str] = None,
-                                     owner_username: Optional[str] = None) -> dict:
-    """
-    Import accounts from JSON, auto-split into 4-bot squads, launch all squads in parallel.
-    """
-    bot_state.creating = True
-    bot_state.create_progress = []
-    bot_state.create_meta = {
-        "active": True, "step": 1, "done": 0,
-        "total": len(accounts_data),
-        "region": region, "clan_id": str(clan_id),
-        "started_at": time.time(),
-        "stage_text": "Importing accounts from JSON...",
-    }
 
-    def _prog(s: str):
-        bot_state.create_progress.append(s)
-        bot_state.create_meta["stage_text"] = str(s)
-        bot_state.log(s, "info")
-
-    try:
-        _prog(f"[IMPORT] Received {len(accounts_data)} accounts for region {region}")
-
-        # ---- Normalize ----
-        normalized = []
-        for i, a in enumerate(accounts_data):
-            uid = str(a.get("uid") or a.get("account_id") or "").strip()
-            pwd = str(a.get("password") or a.get("pass") or "").strip()
-            if not uid or not pwd:
-                _prog(f"[WARN] Skipping account #{i+1}: missing uid/password")
-                continue
-            reg = str(a.get("region") or region).upper()
-            normalized.append({
-                "uid": uid, "password": pwd,
-                "account_id": str(a.get("account_id") or uid),
-                "nickname": str(a.get("nickname") or a.get("name") or f"SPIDER_{uid[-4:]}"),
-                "region": reg,
-                "level": int(a.get("level", 2) or 2),
-                "exp": int(a.get("exp", 48) or 48),
-                "jwt_token": str(a.get("jwt_token") or a.get("token") or ""),
-                "server_url": a.get("server_url") or "",
-                "functional_addrs": a.get("functional_addrs") or "",
-                "informational_addrs": a.get("informational_addrs") or "",
-                "server_time": int(a.get("server_time") or time.time()),
-                "aes_ak": a.get("aes_ak", ""),
-                "iv_i": a.get("iv_i", ""),
-                "access_token": a.get("access_token", ""),
-            })
-
-        if not normalized:
-            _prog("[ERR] No valid accounts in JSON")
-            return {"ok": False, "error": "No valid accounts"}
-
-        bot_state.create_meta["done"] = len(normalized)
-        bot_state.create_meta["step"] = 2
-
-        # ---- Split into 4-bot squads ----
-        squad_size = max(1, min(4, TEAM_SIZE))
-        squads = [normalized[i:i + squad_size] for i in range(0, len(normalized), squad_size)]
-        _prog(f"[SPLIT] {len(normalized)} accounts → {len(squads)} squads of {squad_size}")
-
-        # ---- Cache pre-seed (only if token exists) ----
-        for a in normalized:
-            uid_s = str(a["uid"])
-            tok_val = a.get("jwt_token") or a.get("token")
-            if not tok_val:
-                continue
-            ak_val = a.get("aes_ak")
-            if isinstance(ak_val, str) and ak_val:
-                try: ak_val = bytes.fromhex(ak_val)
-                except Exception: ak_val = AES_KEY
-            elif not isinstance(ak_val, (bytes, bytearray)):
-                ak_val = AES_KEY
-            iv_val = a.get("iv_i")
-            if isinstance(iv_val, str) and iv_val:
-                try: iv_val = bytes.fromhex(iv_val)
-                except Exception: iv_val = AES_IV
-            elif not isinstance(iv_val, (bytes, bytearray)):
-                iv_val = AES_IV
-            entry = {
-                "uid": uid_s, "password": str(a["password"]),
-                "account_id": str(a.get("account_id") or uid_s),
-                "nickname": str(a.get("nickname") or f"SPIDER_{uid_s[-4:]}"),
-                "region": str(a.get("region") or region).upper(),
-                "level": int(a.get("level", 2) or 2),
-                "exp": int(a.get("exp", 48) or 48),
-                "likes": 0, "token": tok_val,
-                "server_url": _normalize_server_url(a.get("server_url"), region),
-                "functional_addrs": a.get("functional_addrs") or ("" if str(region).upper() == "IND" else "202.81.106.94:39699"),
-                "informational_addrs": a.get("informational_addrs") or ("" if str(region).upper() == "IND" else "202.81.106.13:39801"),
-                "access_token": a.get("access_token"),
-                "auth_type": "guest", "auth_uid": uid_s,
-                "auth_password": str(a["password"]),
-                "release_version": "OB55", "client_version": "1.132.21",
-                "aes_ak": ak_val, "iv_i": iv_val,
-                "server_time": int(a.get("server_time") or time.time()),
-            }
-            cache_set(uid_s, entry)
-            try: br_engine.cache_set(uid_s, entry)
-            except Exception: pass
-
-        # ---- Launch each squad with its own group_id ----
-        launched = 0
-        group_ids = []
-        bot_state.create_meta["step"] = 3
-
-        for sq_idx, squad in enumerate(squads, start=1):
-            sq_gid = f"{clan_id}_sq{sq_idx}" if len(squads) > 1 else clan_id
-            if group_id:
-                sq_gid = f"{group_id}_sq{sq_idx}" if len(squads) > 1 else group_id
-
-            # Save this squad to its own team file
-            try:
-                save_team_file(clan_id, region, squad, group_id=sq_gid)
-                group_ids.append(sq_gid)
-                _prog(f"[TEAM] Squad {sq_idx}/{len(squads)} → group {sq_gid} ({len(squad)} bots)")
-            except Exception as e:
-                _prog(f"[WARN] Squad {sq_idx} save failed: {e}")
-
-            # Launch workers for this squad
-            for a in squad:
-                uid_s = str(a["uid"])
-                acc_id_s = str(a.get("account_id") or uid_s)
-                bot_state.register_account(
-                    uid=acc_id_s,
-                    nickname=str(a.get("nickname") or f"SPIDER_{uid_s[-4:]}"),
-                    region=str(a.get("region") or region).upper(),
-                    level=int(a.get("level", 2) or 2),
-                    exp=int(a.get("exp", 48) or 48),
-                    likes=0, token=a.get("jwt_token") or a.get("token"),
-                    auth_uid=uid_s, group_id=sq_gid, clan_id=str(clan_id),
-                )
-                bot_state.update_status(acc_id_s, "CONNECTING", 0)
-                task = asyncio.create_task(br_engine.account_loop_guest(
-                    uid_s, a["password"],
-                    region_override=str(a.get("region") or region).upper(),
-                    clan_override=clan_id, group_id=sq_gid
-                ))
-                bot_state.account_workers[uid_s] = task
-                launched += 1
-                bot_state.create_meta["done"] = launched
-                _prog(f"   [OK] Bot {launched}/{len(normalized)} active (UID: {uid_s})")
-
-            # Small stagger between squads to avoid rate-limit burst
-            if sq_idx < len(squads):
-                await asyncio.sleep(1.5)
-
-        bot_state.create_meta["stage_text"] = f"All {launched} bots launched in {len(squads)} squads!"
-        _prog(f"[READY] {launched} imported bots active across {len(squads)} squads!")
-        return {"ok": True, "count": launched, "squads": len(squads), "group_ids": group_ids}
-
-    except Exception as e:
-        _prog(f"[ERR] Import failed: {e}")
-        return {"ok": False, "error": str(e)}
-    finally:
-        bot_state.creating = False
-        bot_state.create_meta["active"] = False
-
-async def api_import_accounts(request):
-    try:
-        body = await request.json()
-        accounts = body.get("accounts")
-        if not isinstance(accounts, list) or not accounts:
-            return aiohttp.web.json_response({"ok": False, "error": "accounts array required"})
-        region = str(body.get("region", "BD")).upper()
-        clan_id = str(body.get("clan_id", "")).strip() or "3101807266"
-        group_id = body.get("group_id")
-        if bot_state.creating:
-            return aiohttp.web.json_response({"ok": False, "error": "Creation already in progress"})
-        result = await import_accounts_from_json(accounts, region, clan_id, group_id=group_id)
-        return aiohttp.web.json_response(result)
-    except Exception as e:
-        return aiohttp.web.json_response({"ok": False, "error": str(e)})
-        
 def _raw_fields_multi(buf: bytes) -> dict:
     out: Dict[int, list] = {}
     pos = 0
@@ -3997,7 +3822,6 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/dashboard", serve_dashboard)
     app.router.add_get("/index", serve_index)
     app.router.add_get("/admin-panel", serve_admin)
-    app.router.add_post("/api/import_accounts", api_import_accounts)
     app.router.add_get("/admin-panel/", serve_admin)
 
     # Static assets
